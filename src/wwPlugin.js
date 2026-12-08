@@ -242,12 +242,36 @@ export default {
     },
     async loginWithPopup({ screenHint, organization }) {
         try {
-            await this.client.loginWithPopup({
-                authorizationParams: {
-                    screen_hint: screenHint,
-                    organization,
-                },
-            });
+            const authorizationParams = { screen_hint: screenHint, organization };
+            /* wwEditor:start */
+            if (wwLib.editor?.openEmbeddedAuthPopup) {
+                const client = this.client;
+                const popup = wwLib.editor.openEmbeddedAuthPopup();
+                try {
+                    let callback;
+                    await client.loginWithRedirect({
+                        authorizationParams: {
+                            ...authorizationParams,
+                            redirect_uri: window.location.origin + '/auth/preview/signin',
+                        },
+                        openUrl: async url => {
+                            callback = (await popup.navigate(url)).url;
+                        },
+                    });
+                    if (this.client !== client) return;
+                    await client.handleRedirectCallback(callback);
+                    if (this.client !== client) return;
+                    const token = await client.getTokenSilently();
+                    if (this.client !== client) return;
+                    await this.setCookieSession(token);
+                    if (this.client === client) this.redirectAfterSignIn();
+                    return;
+                } finally {
+                    popup.close();
+                }
+            }
+            /* wwEditor:end */
+            await this.client.loginWithPopup({ authorizationParams });
             await this.setCookieSession();
             this.redirectAfterSignIn();
         } catch (err) {
