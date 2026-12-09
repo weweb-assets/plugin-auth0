@@ -24,6 +24,15 @@ const ACCESS_COOKIE_NAME = 'session';
 
 const claimNamespace = 'https://auth0.weweb.io/';
 
+/* wwEditor:start */
+function legacyAuthPage(pageId) {
+    const website = wwLib.wwWebsiteData.getInfo();
+    return pageId !== website.homePageId && wwLib.wwWebsiteData.getPages().some(page => page.id === pageId)
+        ? pageId
+        : '';
+}
+/* wwEditor:end */
+
 function projectUser(user) {
     if (!user) return null;
     const claims = JSON.parse(JSON.stringify(user));
@@ -153,7 +162,9 @@ export default {
                     audience,
                     scope: scope || 'openid profile email',
                     redirect_uri:
-                        wwLib.editor.previewAuthReturn?.('signin', returnPage) || window.location.href.split(/[?#]/)[0],
+                        wwLib.editor.embeddedAuthCallback?.(legacyAuthPage(afterSignInPageId)) ||
+                        wwLib.editor.previewAuthReturn?.('signin', returnPage) ||
+                        window.location.href.split(/[?#]/)[0],
                 },
             });
             if (revision === this.previewClientRevision) this.client = client;
@@ -252,7 +263,10 @@ export default {
                     await client.loginWithRedirect({
                         authorizationParams: {
                             ...authorizationParams,
-                            redirect_uri: window.location.origin + '/auth/preview/signin',
+                            redirect_uri:
+                                wwLib.editor.embeddedAuthCallback?.(
+                                    legacyAuthPage(this.settings.publicData.afterSignInPageId)
+                                ) || window.location.origin + '/auth/preview/signin',
                         },
                         openUrl: async url => {
                             callback = (await popup.navigate(url)).url;
@@ -282,7 +296,8 @@ export default {
     },
     loginWithRedirect({ screenHint, organization }) {
         /* wwEditor:start */
-        if (!wwLib.editor?.isolatedCanvas) return this.loginWithPopup({ screenHint, organization });
+        if (!wwLib.editor?.isolatedCanvas || wwLib.editor.openEmbeddedAuthPopup)
+            return this.loginWithPopup({ screenHint, organization });
         if (!wwLib.editor.previewAuthReturn) throw new Error('Open the preview in a new tab to sign in with Auth0.');
         /* wwEditor:end */
         return this.client.loginWithRedirect({ authorizationParams: { screen_hint: screenHint, organization } });
