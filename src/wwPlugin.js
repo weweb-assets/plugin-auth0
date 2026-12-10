@@ -297,10 +297,19 @@ export default {
         /* wwEditor:start */
         const website = wwLib.wwWebsiteData.getInfo();
         if (wwLib.editor?.isolatedCanvas) {
+            // As before isolation, end the Auth0 session with the editor's return URL.
+            // The editor loads it in a frame: the credentialless canvas has no provider cookie.
             const client = this.client;
-            return client?.logout({ openUrl: false }).then(() => {
-                if (this.client === client) return this.checkIsAuthenticated();
-            });
+            const pageId = this.settings.publicData.afterNotSignInPageId;
+            const returnTo = wwLib.editor.embeddedAuthCallback?.(pageId === website.homePageId ? '' : pageId);
+            return client
+                ?.logout({
+                    ...(returnTo && { logoutParams: { returnTo } }),
+                    openUrl: url => wwLib.editor.providerLogout?.(url),
+                })
+                .then(() => {
+                    if (this.client === client) return this.checkIsAuthenticated();
+                });
         }
         const homePageId = website.homePageId;
         const page = wwLib.wwWebsiteData

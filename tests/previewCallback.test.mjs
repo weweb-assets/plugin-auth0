@@ -99,23 +99,32 @@ async function loadPlugin(context) {
     return module.namespace.default;
 }
 
-test('waits for the local Auth0 session to clear when logging out of embedded Preview', async () => {
+test('ends the Auth0 session through the editor when logging out of embedded Preview', async () => {
     const values = {};
     const context = vm.createContext({
         wwLib: {
             wwWebsiteData: { getInfo: () => ({ homePageId: home }) },
-            editor: { isolatedCanvas: true },
+            editor: {
+                isolatedCanvas: true,
+                embeddedAuthCallback: page => 'https://project-editor.weweb.io/' + page,
+                providerLogout: url => opened.push(url),
+            },
             wwVariable: { updateValue: (key, value) => (values[key] = value) },
         },
     });
+    const opened = [];
     const plugin = await loadPlugin(context);
     plugin.id = 'auth0';
+    plugin.settings = { publicData: { afterNotSignInPageId: home } };
     let finish;
     let authenticated = true;
     plugin.client = {
-        async logout({ openUrl }) {
-            assert.equal(openUrl, false);
-            await new Promise(resolve => (finish = resolve));
+        async logout({ openUrl, logoutParams }) {
+            const finished = new Promise(resolve => (finish = resolve));
+            assert.equal(logoutParams.returnTo, 'https://project-editor.weweb.io/');
+            await openUrl('https://tenant.auth0.com/v2/logout');
+            assert.equal(opened.join(), 'https://tenant.auth0.com/v2/logout');
+            await finished;
             authenticated = false;
         },
         async isAuthenticated() {
