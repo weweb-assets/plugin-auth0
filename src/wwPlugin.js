@@ -297,8 +297,7 @@ export default {
         /* wwEditor:start */
         const website = wwLib.wwWebsiteData.getInfo();
         if (wwLib.editor?.isolatedCanvas) {
-            // As before isolation, end the Auth0 session with the editor's return URL.
-            // The editor loads it in a frame: the credentialless canvas has no provider cookie.
+            // As before isolation, the editor ends the Auth0 session with its own return URL.
             const client = this.client;
             const pageId = this.settings.publicData.afterNotSignInPageId;
             const returnTo = wwLib.editor.embeddedAuthCallback?.(pageId === website.homePageId ? '' : pageId);
