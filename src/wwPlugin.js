@@ -146,7 +146,6 @@ export default {
             wwLib.wwVariable.updateValue(`${this.id}-accessToken`, null);
             if ((!domain && !customDomain) || !client_id) return;
             const project = wwLib.wwWebsiteData.getInfo();
-            const returnPage = afterSignInPageId || project.homePageId;
             const client = await createAuth0Client({
                 domain: customDomain || domain,
                 clientId: client_id,
@@ -163,8 +162,7 @@ export default {
                     scope: scope || 'openid profile email',
                     redirect_uri:
                         wwLib.editor.embeddedAuthCallback?.(legacyAuthPage(afterSignInPageId)) ||
-                        wwLib.editor.previewAuthReturn?.('signin', returnPage) ||
-                        window.location.href.split(/[?#]/)[0],
+                        window.location.origin + '/auth/preview/signin',
                 },
             });
             if (revision === this.previewClientRevision) this.client = client;
@@ -209,15 +207,7 @@ export default {
     async checkRedirectCallback() {
         try {
             /* wwEditor:start */
-            if (wwLib.editor?.isolatedCanvas) {
-                const callback = wwLib.editor.takePreviewAuthResponse?.();
-                if (!callback) return;
-                const params = new URL(callback).searchParams;
-                if (!params.has('state') || (!params.has('code') && !params.has('error'))) return;
-                await this.client.handleRedirectCallback(callback);
-                await this.setCookieSession();
-                return;
-            }
+            if (wwLib.editor?.isolatedCanvas) return;
             /* wwEditor:end */
             const _window = wwLib.manager ? wwLib.getEditorWindow() : wwLib.getFrontWindow();
             const params = new URLSearchParams(_window.location.search);
@@ -296,20 +286,21 @@ export default {
     },
     loginWithRedirect({ screenHint, organization }) {
         /* wwEditor:start */
-        if (!wwLib.editor?.isolatedCanvas || wwLib.editor.openEmbeddedAuthPopup)
-            return this.loginWithPopup({ screenHint, organization });
-        if (!wwLib.editor.previewAuthReturn) throw new Error('Open the preview in a new tab to sign in with Auth0.');
+        return this.loginWithPopup({ screenHint, organization });
         /* wwEditor:end */
+        /* wwFront:start */
         return this.client.loginWithRedirect({ authorizationParams: { screen_hint: screenHint, organization } });
+        /* wwFront:end */
     },
     logout() {
         this.removeCookieSession();
         /* wwEditor:start */
         const website = wwLib.wwWebsiteData.getInfo();
         if (wwLib.editor?.isolatedCanvas) {
-            if (!wwLib.editor.previewAuthReturn) throw new Error('Open the preview in a new tab to sign out of Auth0.');
-            const page = this.settings.publicData.afterNotSignInPageId || website.homePageId;
-            return this.client.logout({ logoutParams: { returnTo: wwLib.editor.previewAuthReturn('signout', page) } });
+            const client = this.client;
+            return client?.logout({ openUrl: false }).then(() => {
+                if (this.client === client) return this.checkIsAuthenticated();
+            });
         }
         const homePageId = website.homePageId;
         const page = wwLib.wwWebsiteData
@@ -413,6 +404,9 @@ export default {
             data,
         });
         /* wwFront:end */
+        /* wwEditor:start */
+        if (wwLib.editor?.isolatedCanvas) return this.logout();
+        /* wwEditor:end */
         this.logout();
     },
 };

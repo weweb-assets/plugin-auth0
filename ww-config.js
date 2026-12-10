@@ -41,7 +41,13 @@ export default {
             edit: () => import('./src/components/Functions/Login.vue'),
             /* wwEditor:end */
         },
-        { name: 'Logout', code: 'logout' },
+        {
+            name: 'Logout',
+            code: 'logout',
+            /* wwEditor:start */
+            isAsync: true,
+            /* wwEditor:end */
+        },
         {
             name: 'Update User Profile',
             code: 'updateUserProfile',

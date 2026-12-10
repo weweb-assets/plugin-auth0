@@ -51,34 +51,7 @@ for (const [page, route] of [
                 },
             },
         });
-        const source = await readFile(new URL('../src/wwPlugin.js', import.meta.url), 'utf8');
-        const module = new vm.SourceTextModule(source, { context });
-        await module.link(specifier => {
-            const bindings = {
-                '@auth0/auth0-spa-js': ['createAuth0Client'],
-                './graphql': [
-                    'GET_AUTH0_ROLES',
-                    'GET_AUTH0_USERS',
-                    'GET_AUTH0_CLIENTS',
-                    'CREATE_AUTH0_CLIENT',
-                    'UPDATE_AUTH0_CLIENT',
-                    'GET_AUTH0_RULES',
-                    'CREATE_AUTH0_RULE',
-                    'GET_AUTH0_CONNECTIONS',
-                    'UPDATE_CURRENT_USER',
-                ],
-            };
-            const names = bindings[specifier] || ['default'];
-            return new vm.SyntheticModule(
-                names,
-                function () {
-                    for (const name of names) this.setExport(name, () => undefined);
-                },
-                { context }
-            );
-        });
-        await module.evaluate();
-        const plugin = module.namespace.default;
+        const plugin = await loadPlugin(context);
         plugin.client = client;
         plugin.settings = { publicData: { afterSignInPageId: page } };
         plugin.setCookieSession = () => undefined;
@@ -94,3 +67,65 @@ for (const [page, route] of [
         ]);
     });
 }
+
+async function loadPlugin(context) {
+    const source = await readFile(new URL('../src/wwPlugin.js', import.meta.url), 'utf8');
+    const module = new vm.SourceTextModule(source, { context });
+    await module.link(specifier => {
+        const bindings = {
+            '@auth0/auth0-spa-js': ['createAuth0Client'],
+            './graphql': [
+                'GET_AUTH0_ROLES',
+                'GET_AUTH0_USERS',
+                'GET_AUTH0_CLIENTS',
+                'CREATE_AUTH0_CLIENT',
+                'UPDATE_AUTH0_CLIENT',
+                'GET_AUTH0_RULES',
+                'CREATE_AUTH0_RULE',
+                'GET_AUTH0_CONNECTIONS',
+                'UPDATE_CURRENT_USER',
+            ],
+        };
+        const names = bindings[specifier] || ['default'];
+        return new vm.SyntheticModule(
+            names,
+            function () {
+                for (const name of names) this.setExport(name, () => undefined);
+            },
+            { context }
+        );
+    });
+    await module.evaluate();
+    return module.namespace.default;
+}
+
+test('waits for the local Auth0 session to clear when logging out of embedded Preview', async () => {
+    const values = {};
+    const context = vm.createContext({
+        wwLib: {
+            wwWebsiteData: { getInfo: () => ({ homePageId: home }) },
+            editor: { isolatedCanvas: true },
+            wwVariable: { updateValue: (key, value) => (values[key] = value) },
+        },
+    });
+    const plugin = await loadPlugin(context);
+    plugin.id = 'auth0';
+    let finish;
+    let authenticated = true;
+    plugin.client = {
+        async logout({ openUrl }) {
+            assert.equal(openUrl, false);
+            await new Promise(resolve => (finish = resolve));
+            authenticated = false;
+        },
+        async isAuthenticated() {
+            return authenticated;
+        },
+    };
+    const pending = plugin.logout();
+    finish();
+    await pending;
+    assert.equal(values['auth0-isAuthenticated'], false);
+    assert.equal(values['auth0-accessToken'], null);
+    assert.equal(values['auth0-user'], null);
+});
