@@ -1,4 +1,4 @@
-import { createAuth0Client } from '@auth0/auth0-spa-js';
+import { Auth0Client, createAuth0Client } from '@auth0/auth0-spa-js';
 
 /* wwEditor:start */
 import './components/Configuration/SettingsEdit.vue';
@@ -45,6 +45,27 @@ function projectUser(user) {
 }
 
 /* wwEditor:start */
+// The canvas origin is not among the origins the project's Auth0 application allows. Its code exchange leaves from the
+// editor's origin instead, which the application already allows, as before the canvas was isolated.
+async function withEditorTokenRequests(pluginId, domain, run) {
+    const relay = wwLib.editor?.providerFetch;
+    if (!relay) return run();
+    const original = window.fetch;
+    const provider = new URL(/^https?:\/\//.test(domain) ? domain : `https://${domain}`).origin;
+    const relayed = (input, init) => {
+        const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, location.href);
+        return url.origin === provider && url.pathname.endsWith('/oauth/token')
+            ? relay(pluginId, input, init)
+            : original.call(window, input, init);
+    };
+    window.fetch = relayed;
+    try {
+        return await run();
+    } finally {
+        if (window.fetch === relayed) window.fetch = original;
+    }
+}
+
 // The SDK cache belongs to this connection in this preview tab, including across provider redirects.
 function previewCache(connection) {
     const prefix = `ww-auth0:${JSON.stringify(connection)}:`;
@@ -146,7 +167,9 @@ export default {
             wwLib.wwVariable.updateValue(`${this.id}-accessToken`, null);
             if ((!domain && !customDomain) || !client_id) return;
             const project = wwLib.wwWebsiteData.getInfo();
-            const client = await createAuth0Client({
+            // A silent session check answers the editor's origin, not this canvas: the SDK would wait for it until
+            // the preview fails to start. The client reads the tokens of this tab and never checks silently.
+            const client = new Auth0Client({
                 domain: customDomain || domain,
                 clientId: client_id,
                 cache: previewCache([
@@ -226,10 +249,13 @@ export default {
         const isAuthenticated = await client.isAuthenticated();
         /* wwEditor:start */
         if (wwLib.editor?.isolatedCanvas) {
-            const accessToken = isAuthenticated ? await client.getTokenSilently() : null;
-            const user = isAuthenticated ? await client.getUser() : null;
+            // Without a silent check, an expired session reads as signed out: sign in again in the preview.
+            const accessToken = isAuthenticated
+                ? (await client.getTokenSilently({ cacheMode: 'cache-only' })) || null
+                : null;
+            const user = accessToken ? await client.getUser() : null;
             if (this.client !== client) return;
-            wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, isAuthenticated);
+            wwLib.wwVariable.updateValue(`${this.id}-isAuthenticated`, !!accessToken);
             wwLib.wwVariable.updateValue(`${this.id}-accessToken`, accessToken);
             wwLib.wwVariable.updateValue(`${this.id}-user`, projectUser(user));
             return;
@@ -263,9 +289,12 @@ export default {
                         },
                     });
                     if (this.client !== client) return;
-                    await client.handleRedirectCallback(callback);
+                    const { domain, customDomain } = this.settings.publicData;
+                    await withEditorTokenRequests(this.id, customDomain || domain, () =>
+                        client.handleRedirectCallback(callback)
+                    );
                     if (this.client !== client) return;
-                    const token = await client.getTokenSilently();
+                    const token = await client.getTokenSilently({ cacheMode: 'cache-only' });
                     if (this.client !== client) return;
                     await this.setCookieSession(token);
                     if (this.client === client) this.redirectAfterSignIn();
@@ -369,10 +398,22 @@ export default {
     async changeUserPassword({ connection, email }) {
         if (!email) return;
 
-        const response = await axios.post(`https://${this.settings.publicData.domain}/dbconnections/change_password`, {
-            connection,
-            email,
-        });
+        const url = `https://${this.settings.publicData.domain}/dbconnections/change_password`;
+        /* wwEditor:start */
+        // Like the code exchange, this request leaves from the editor's origin, which the Auth0 application allows.
+        const relay = wwLib.editor?.providerFetch;
+        if (relay) {
+            const response = await relay(this.id, url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ connection, email }),
+            });
+            const text = await response.text();
+            if (!response.ok) throw new Error(text || `Auth0 answered ${response.status}.`);
+            return text;
+        }
+        /* wwEditor:end */
+        const response = await axios.post(url, { connection, email });
 
         return response.data;
     },
@@ -396,7 +437,12 @@ export default {
             data,
         });
         /* wwFront:end */
-        await wwLib.wwPlugins.auth0.client.getTokenSilently({ cacheMode: 'off' });
+        let renew = true;
+        /* wwEditor:start */
+        // The canvas cannot renew its tokens silently. Its profile is refreshed at the next preview sign-in.
+        renew = !wwLib.editor?.isolatedCanvas;
+        /* wwEditor:end */
+        if (renew) await wwLib.wwPlugins.auth0.client.getTokenSilently({ cacheMode: 'off' });
         const user = await this.client.getUser();
         wwLib.wwVariable.updateValue(`${this.id}-user`, projectUser(user));
     },
@@ -584,7 +630,7 @@ export const getConnections = async settings => {
 \================================================================================================*/
 async function updatePreviewUser(client, wwUtils) {
     if (!client || !wwUtils?.runPreviewAction) throw Error('Sign in to the preview to update the current user.');
-    const accessToken = await client.getTokenSilently();
+    const accessToken = await client.getTokenSilently({ cacheMode: 'cache-only' });
     const claims = await client.getIdTokenClaims();
     if (!accessToken || !claims?.__raw) throw Error('Sign in to the preview to update the current user.');
     await wwUtils.runPreviewAction({ accessToken, idToken: claims.__raw });
